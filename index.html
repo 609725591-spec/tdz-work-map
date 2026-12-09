@@ -12,6 +12,7 @@
   /* 色块驾驶舱：每个控制组/视图/行业线一个专属色相（2026-11-25 首页区分度升级） */
   --h-teal:#35d0ba; --h-mag:#ff5fa2; --h-amber:#ffb020; --h-blue:#4aa3ff;
   --h-violet:#b78cff; --h-lime:#a3e635; --h-orange:#ff8c3c; --h-cyan:#22d3ee;
+  --h-rh:#fb7185; /* 家装零售行业线专属色（决策#20） */
 }
 *{box-sizing:border-box; margin:0; padding:0;}
 body{background:var(--bg); color:var(--txt); font:13px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
@@ -289,6 +290,7 @@ tr.kbsel td{background:rgba(74,163,255,.14)!important;box-shadow:inset 2px 0 0 v
   <button data-view="prov" style="--h:var(--h-violet)">服务商增量榜</button>
   <button data-view="dict" style="--h:var(--h-mag)">词包字典</button>
   <button data-view="matrix" style="--h:var(--h-lime)">全城档期矩阵</button>
+  <button data-view="rh" style="--h:var(--h-rh)">家装零售</button>
   <button data-view="city" id="navCity" style="display:none;--h:var(--h-cyan)">城市详情</button>
   <button data-view="gantt" id="navGantt" style="display:none;--h:var(--h-orange)">单格甘特</button>
 </nav>
@@ -379,6 +381,7 @@ tr.kbsel td{background:rgba(74,163,255,.14)!important;box-shadow:inset 2px 0 0 v
 <div id="viewCal" style="display:none" class="wide"></div>
 <div id="viewProv" style="display:none" class="wide"></div>
 <div id="viewDict" style="display:none" class="wide"></div>
+<div id="viewRh" style="display:none" class="wide"></div>
 
 <div id="fresh"></div>
 <footer id="footer"></footer>
@@ -416,9 +419,10 @@ const S = {
   cityTab:0, cityQ:'', cellKey:null, mxOpen:{},
   oppTab:0, oppState:'sell', oppMinVal:0, oppMinHeat:0, oppSp:'', oppPage:0, oppSort:{key:'value',dir:-1},
   calTab:0, calDay:null, provQ:'',
-  dictQ:'', mapMode:(window.innerWidth<700?'list':'map'), kbRow:-1
+  dictQ:'', mapMode:(window.innerWidth<700?'list':'map'), kbRow:-1,
+  rhLine:'all', rhQ:'', rhTab:0, rhPage:0, rhSort:{key:'inc',dir:-1}
 };
-let IDX=null, SHARDS={}, SCENIC=null, PROV=null, CELLS=[], SCELLS=[], POI={}, POIC={}, DIST={}, KBROWS=[];
+let IDX=null, SHARDS={}, SCENIC=null, PROV=null, CELLS=[], SCELLS=[], POI={}, POIC={}, DIST={}, KBROWS=[], RH=null;
 const TODAY = new Date(); TODAY.setHours(0,0,0,0);
 const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const dparse = s => new Date(s.slice(0,10)+'T00:00:00');
@@ -434,11 +438,12 @@ async function loadAll(){
   const V='?v='+iso(TODAY); // M8.3 版本号缓存 busting（按日）
   const j = async u => { const r = await fetch(u+V); if(!r.ok) throw new Error(u+' '+r.status); return r.json(); };
   IDX = await j('m0/out/public-index.json');
-  const [a,b,c,sc,pv,dd] = await Promise.all([
+  const [a,b,c,sc,pv,dd,rh] = await Promise.all([
     j('m0/out/public_美食.json'), j('m0/out/public_休娱丽人.json'), j('m0/out/public_生活服务.json'),
-    j('m0/out/scenic.json'), j('m0/out/providers-public.json'), j('m0/out/dict-dist.json')
+    j('m0/out/scenic.json'), j('m0/out/providers-public.json'), j('m0/out/dict-dist.json'),
+    j('m0/out/public_rh.json').catch(()=>null)
   ]);
-  SHARDS = {'美食':a,'休娱丽人':b,'生活服务':c}; SCENIC=sc; PROV=pv; DIST=dd;
+  SHARDS = {'美食':a,'休娱丽人':b,'生活服务':c}; SCENIC=sc; PROV=pv; DIST=dd; RH=rh;
   // 展开格对象
   CELLS = [];
   IDX.dicts.lines.forEach((ln,li) => {
@@ -635,7 +640,11 @@ function parseHash(){
   if(q.has('pv')) S.prov=num('pv',-1);
   if(q.has('ct')) S.city=num('ct',-1);
   if(q.has('cat')) S.cat=q.get('cat');
-  if(q.has('v')&&['map','city','gantt','matrix','opp','cal','prov','dict'].includes(q.get('v'))) S.view=q.get('v');
+  if(q.has('v')&&['map','city','gantt','matrix','opp','cal','prov','dict','rh'].includes(q.get('v'))) S.view=q.get('v');
+  if(q.has('rl')&&['all','家装','零售'].includes(q.get('rl'))) S.rhLine=q.get('rl');
+  if(q.has('rq')) S.rhQ=q.get('rq');
+  if(q.has('rt')) S.rhTab=num('rt',0)?1:0;
+  if(q.has('rk')) S.rhSort={key:q.get('rk'),dir:num('rd',-1)===1?1:-1};
   if(q.has('os')&&['sell','free','expiring'].includes(q.get('os'))) S.oppState=q.get('os');
   if(q.has('ot')) S.oppTab=num('ot',0)?1:0;
   if(q.has('ov')) S.oppMinVal=Math.max(0,num('ov',0));
@@ -657,6 +666,11 @@ function shareURL(){
     if(S.oppMinHeat) q.set('oh',S.oppMinHeat);
     if(S.oppSp) q.set('sp',S.oppSp);
     q.set('sk',S.oppSort.key); q.set('sd',S.oppSort.dir);
+  }
+  if(S.view==='rh'){
+    q.set('rl',S.rhLine); q.set('rt',S.rhTab);
+    if(S.rhQ) q.set('rq',S.rhQ);
+    q.set('rk',S.rhSort.key); q.set('rd',S.rhSort.dir);
   }
   history.replaceState(null,'','#'+q.toString());
   return location.origin+location.pathname+'#'+q.toString();
@@ -876,7 +890,7 @@ function render(){
   document.getElementById('podLine').style.setProperty('--pod',lh);
   document.getElementById('navCity').style.display = S.city>=0?'':'none';
   document.getElementById('navGantt').style.display = S.cellKey?'':'none';
-  ['map','city','gantt','matrix','opp','cal','prov','dict'].forEach(v=>document.getElementById('view'+v[0].toUpperCase()+v.slice(1)).style.display = S.view===v?'':'none');
+  ['map','city','gantt','matrix','opp','cal','prov','dict','rh'].forEach(v=>document.getElementById('view'+v[0].toUpperCase()+v.slice(1)).style.display = S.view===v?'':'none');
   const arr=filteredCells();
   // 面包屑
   const cr=document.getElementById('crumb');
@@ -884,15 +898,23 @@ function render(){
   if(S.prov>=0) html+=' › <button data-cr="prov">'+IDX.dicts.provinces[S.prov]+'</button>';
   if(S.city>=0) html+=' › <button data-cr="city">'+IDX.dicts.cities[S.city]+'</button>';
   if(S.cellKey&&S.view==='gantt') html+=' › <span>单格甘特</span>';
-  html+=' <span style="margin-left:8px;color:var(--sub)">当前窗 '+iso(winRange()[0])+' ~ '+iso(winRange()[1])+' · '+(S.plan==='scenic'?'景区钻展（类目桶粒度，不展示金额）':(S.plan==='all'?'全部方案':CFG.planLabels[S.plan]))+' · <b style="color:var(--lineH);font-weight:600">'+cellLineLabel()+'</b></span>';
+  if(S.view==='rh'){
+    html+=' <span style="margin-left:8px;color:var(--sub)">快照 '+RH.meta.pullDate+' · 可售窗 '+RH.meta.sellStart+' ~ '+RH.meta.sellEnd+' · <b style="color:var(--h-rh);font-weight:600">家装·零售（门店级快照，刊例口径）</b></span>';
+  } else {
+    html+=' <span style="margin-left:8px;color:var(--sub)">当前窗 '+iso(winRange()[0])+' ~ '+iso(winRange()[1])+' · '+(S.plan==='scenic'?'景区钻展（类目桶粒度，不展示金额）':(S.plan==='all'?'全部方案':CFG.planLabels[S.plan]))+' · <b style="color:var(--lineH);font-weight:600">'+cellLineLabel()+'</b></span>';
+  }
   cr.innerHTML=html;
   cr.onclick=e=>{ const b=e.target.closest('button'); if(!b)return;
-    if(b.dataset.cr==='root'){S.prov=-1;S.city=-1;S.cellKey=null;S.view='map';}
-    if(b.dataset.cr==='prov'){S.city=-1;S.cellKey=null;S.view='map';}
-    if(b.dataset.cr==='city'){S.cellKey=null;S.view='city';}
+    if(b.dataset.cr==='root'){S.prov=-1;S.city=-1;S.cellKey=null;S.view=(S.view==='rh'?'rh':'map');}
+    if(b.dataset.cr==='prov'){S.city=-1;S.cellKey=null;S.view=(S.view==='rh'?'rh':'map');}
+    if(b.dataset.cr==='city'){S.cellKey=null;S.view=(S.view==='rh'?'rh':'city');}
     render(); };
-  document.getElementById('filterNote').textContent='当前筛选 '+arr.length.toLocaleString()+' 格'
-    +(S.cat&&!arr.length&&!linesForCat(S.cat).length?' · 类目「'+S.cat+'」未命中任何行业线，可清空或改搜 火锅 / 按摩':'');
+  if(S.view==='rh'){
+    document.getElementById('filterNote').textContent='当前筛选 '+rhFiltered().cells.length.toLocaleString()+' 个城市×类目格';
+  } else {
+    document.getElementById('filterNote').textContent='当前筛选 '+arr.length.toLocaleString()+' 格'
+      +(S.cat&&!arr.length&&!linesForCat(S.cat).length?' · 类目「'+S.cat+'」未命中任何行业线，可清空或改搜 火锅 / 按摩':'');
+  }
   // 下拉/分段与状态同步（不重建控件，避免输入失焦；省市组合框正在输入时不打断）
   syncCombos();
   document.getElementById('selMonth').value=S.month;
@@ -908,6 +930,7 @@ function render(){
   if(S.view==='cal') renderCal(arr);
   if(S.view==='prov') renderProvBoard();
   if(S.view==='dict') renderDict();
+  if(S.view==='rh') renderRH();
   renderFresh();
   renderFooter();
 }
@@ -1445,6 +1468,183 @@ function openDictDetail(code,path){
   document.getElementById('dGoOpp').onclick=()=>{ document.getElementById('modal').style.display='none'; S.cat=p.path; const sw=followCatLine(p.path); S.view='opp'; S.oppPage=0; buildControls(); render(); if(sw) flashLine(); };
   track('search','dict:'+(code||p.path));
 }
+/* ============ 家装·零售行业线（决策#20：门店级手搓表快照·刊例口径，公共层仅城市×类目聚合）============ */
+let RH_SORTED=[];
+function rhFiltered(){
+  if(!RH) return {cells:[],cities:[],cats:[]};
+  const provName=S.prov>=0?IDX.dicts.provinces[S.prov]:null;
+  const cityName=S.city>=0?IDX.dicts.cities[S.city]:null;
+  const q=(S.rhQ||'').toLowerCase();
+  const cells=RH.cells.filter(c=>{
+    if(S.rhLine!=='all'&&c.bl!==S.rhLine) return false;
+    if(provName&&c.prov!==provName) return false;
+    if(cityName&&c.city!==cityName) return false;
+    if(q&&!(c.city.toLowerCase().includes(q)||c.cat.toLowerCase().includes(q)||c.prov.toLowerCase().includes(q))) return false;
+    return true;
+  });
+  const cm=new Map();
+  for(const c of cells){
+    if(!cm.has(c.city)) cm.set(c.city,{city:c.city,prov:c.prov,n:0,inc:0,sN:0,tFree:0,dFree:0,tFull:0,dFull:0,earliest:null});
+    const o=cm.get(c.city);
+    o.n+=c.n; o.inc+=(c.inc||0); o.sN+=c.pri.S; o.tFree+=c.t.free; o.dFree+=c.d.free; o.tFull+=c.t.full; o.dFull+=c.d.full;
+    if(c.earliest&&(!o.earliest||c.earliest<o.earliest)) o.earliest=c.earliest;
+  }
+  const cities=[...cm.values()].map(o=>({...o,inc:+o.inc.toFixed(2)}));
+  const km=new Map();
+  for(const c of cells){
+    const k=c.cat;
+    if(!km.has(k)) km.set(k,{cat:c.cat,bl:c.bl,n:0,inc:0,sN:0,tFree:0,dFree:0});
+    const o=km.get(k); o.n+=c.n; o.inc+=(c.inc||0); o.sN+=c.pri.S; o.tFree+=c.t.free; o.dFree+=c.d.free;
+  }
+  const cats=[...km.values()].map(o=>({...o,inc:+o.inc.toFixed(2)}));
+  return {cells,cities,cats};
+}
+function rhSortVal(o,key){
+  switch(key){
+    case 'city': return o.city||'';
+    case 'cat': return o.cat||'';
+    case 'prov': return o.prov||'';
+    case 'n': return o.n||0;
+    case 'inc': return o.inc||0;
+    case 'sN': return o.sN!=null?o.sN:(o.pri?o.pri.S:0);
+    case 'tOcc': return o.t&&o.t.occ!=null?o.t.occ:-1;
+    case 'dOcc': return o.d&&o.d.occ!=null?o.d.occ:-1;
+    case 'tFree': return o.tFree!=null?o.tFree:(o.t?o.t.free:0);
+    case 'dFree': return o.dFree!=null?o.dFree:(o.d?o.d.free:0);
+    default: return o.inc||0;
+  }
+}
+function rhSortArr(arr){
+  const {key,dir}=S.rhSort;
+  return arr.slice().sort((a,b)=>{
+    const va=rhSortVal(a,key),vb=rhSortVal(b,key);
+    if(typeof va==='string') return dir*va.localeCompare(vb,'zh');
+    return dir*(va-vb);
+  });
+}
+function rhMonSVG(tMon,dMon){
+  const ms=['26-11','26-12','27-01','27-02','27-03'];
+  const W=360,H=140,L=30,R=10,T=12,B=24,iw=W-L-R,ih=H-T-B,gw=iw/5,bw=Math.min(15,gw/3);
+  let s='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;max-width:380px;height:auto;display:block">';
+  for(const g of [0,50,100]){ const y=T+ih*(1-g/100);
+    s+='<line x1="'+L+'" y1="'+y.toFixed(1)+'" x2="'+(W-R)+'" y2="'+y.toFixed(1)+'" stroke="var(--line)" stroke-width="1"/>';
+    s+='<text x="'+(L-5)+'" y="'+(y+3).toFixed(1)+'" text-anchor="end" font-size="8" fill="var(--sub)">'+g+'</text>'; }
+  for(let i=0;i<5;i++){
+    const cx=L+gw*i+gw/2,tv=Math.max(0,Math.min(100,tMon[i]||0)),dv=Math.max(0,Math.min(100,dMon[i]||0));
+    const th=ih*tv/100,dh=ih*dv/100;
+    s+='<rect x="'+(cx-bw-1).toFixed(1)+'" y="'+(T+ih-th).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+th.toFixed(1)+'" fill="var(--h-rh)" rx="1"><title>顶展 '+ms[i]+' '+tv.toFixed(1)+'%</title></rect>';
+    s+='<rect x="'+(cx+1).toFixed(1)+'" y="'+(T+ih-dh).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+dh.toFixed(1)+'" fill="var(--h-cyan)" rx="1"><title>钻展 '+ms[i]+' '+dv.toFixed(1)+'%</title></rect>';
+    s+='<text x="'+cx.toFixed(1)+'" y="'+(H-7)+'" text-anchor="middle" font-size="9" fill="var(--sub)">'+ms[i]+'</text>';
+  }
+  return s+'</svg>';
+}
+function renderRH(){
+  const el=document.getElementById('viewRh');
+  if(!RH){ el.innerHTML='<div class="empty">家装·零售快照未加载（public_rh.json 缺失）。该线为门店级手搓表快照，独立于 FBI 美食/休娱丽人/生活服务三线的格子模型。</div>'; return; }
+  const F=rhFiltered(),m=RH.meta;
+  const stores=F.cells.reduce((a,c)=>a+c.n,0);
+  const sN=F.cells.reduce((a,c)=>a+c.pri.S,0);
+  const incT=+F.cells.reduce((a,c)=>a+(c.inc||0),0).toFixed(1);
+  const tFree=F.cells.reduce((a,c)=>a+c.t.free,0);
+  const dFree=F.cells.reduce((a,c)=>a+c.d.free,0);
+  let html='<div class="summary">'
+    +'<div class="it">门店<b>'+stores.toLocaleString()+'</b></div>'
+    +'<div class="it">城市<b>'+F.cities.length+'</b></div>'
+    +'<div class="it">类目<b>'+F.cats.length+'</b></div>'
+    +'<div class="it">S级门店<b style="color:var(--h-rh)">'+sN.toLocaleString()+'</b></div>'
+    +'<div class="it">顶展可售<b style="color:var(--accent)">'+tFree.toLocaleString()+'</b></div>'
+    +'<div class="it">钻展可售<b style="color:var(--h-cyan)">'+dFree.toLocaleString()+'</b></div>'
+    +'<div class="it">到线增量<b class="money">'+fmtN(incT*1e4)+'/月</b></div>'
+    +'</div>';
+  html+='<div style="color:var(--sub);font-size:11px;padding:6px 2px;line-height:1.7">'
+    +'快照 <b style="color:var(--txt)">'+m.src+'</b>（'+m.pullDate+'）· 家装·零售门店级手搓表，<b style="color:var(--txt)">刊例口径</b>，独立于 FBI 三行业线的格子模型。'
+    +' 窗口占量率含已过去 11 月（'+m.occWindow+'，按天加权）；<b style="color:var(--txt)">可售档期自 '+m.sellStart+' 起至 '+m.sellEnd+'</b>——两个窗口分开看。'
+    +' 到线增量为手搓表「售卖意见」原文口径，工具只引用不重算（公式待表主确认）。公共层仅城市×类目聚合，门店明细见管理档（访问码）。</div>';
+  html+='<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0">'
+    +'<div class="seg" id="rhLineSeg">'+[['all','全部'],['家装','家装'],['零售','零售']].map(([v,l])=>'<button data-rl="'+v+'"'+(S.rhLine===v?' class="on"':'')+' style="--h:var(--h-rh)">'+l+'</button>').join('')+'</div>'
+    +'<div class="seg" id="rhTabSeg">'+[['0','城市机会榜'],['1','城市×类目明细']].map(([v,l])=>'<button data-rt="'+v+'"'+(String(S.rhTab)===v?' class="on"':'')+' style="--h:var(--h-rh)">'+l+'</button>').join('')+'</div>'
+    +'<input type="text" id="rhQ" placeholder="搜索城市 / 类目" value="'+(S.rhQ||'').replace(/"/g,'&quot;')+'" style="width:200px">'
+    +'<button class="btn" id="rhExport" style="margin-left:auto">导出聚合 CSV</button>'
+    +'<button class="btn pri" id="rhShare">复制分享链接</button>'
+    +'</div>';
+  const th=(k,t)=>'<th class="sortable" data-sk="'+k+'">'+t+(S.rhSort.key===k?'<span class="ar">'+(S.rhSort.dir===1?'▲':'▼')+'</span>':'')+'</th>';
+  const occ=o=>o.occ==null?'—':(+o.occ).toFixed(1)+'%';
+  const price=o=>!o.price?'—':(o.price[0]===o.price[1]?fmtN(o.price[0]):fmtN(o.price[0])+'~'+fmtN(o.price[1]));
+  const stCell=o=>'<span style="color:var(--accent)">'+o.free+'</span><span style="color:var(--sub)">/</span><span style="color:var(--gold)">'+o.part+'</span><span style="color:var(--sub)">/</span><span style="color:var(--danger)">'+o.full+'</span>'+(o.none?'<span style="color:var(--sub)">/'+o.none+'</span>':'');
+  const arr=rhSortArr(S.rhTab===0?F.cities:F.cells);
+  if(S.rhTab===1) RH_SORTED=arr;
+  const total=arr.length,per=100,pages=Math.max(1,Math.ceil(total/per));
+  S.rhPage=Math.max(0,Math.min(S.rhPage,pages-1));
+  const page=arr.slice(S.rhPage*per,S.rhPage*per+per);
+  let head,body;
+  if(S.rhTab===0){
+    head=th('city','城市')+th('prov','省份')+th('n','门店')+th('sN','S级')+th('tFree','顶展可售')+th('dFree','钻展可售')+'<th>顶展售罄</th><th>钻展售罄</th>'+th('inc','到线增量(万/月)')+'<th>最早上线</th>';
+    body=page.map(o=>'<tr data-city="'+o.city.replace(/"/g,'&quot;')+'" style="cursor:pointer"><td><b>'+o.city+'</b></td><td>'+o.prov+'</td><td>'+o.n+'</td><td style="color:var(--h-rh)">'+o.sN+'</td><td style="color:var(--accent)">'+o.tFree+'</td><td style="color:var(--h-cyan)">'+o.dFree+'</td><td style="color:var(--danger)">'+o.tFull+'</td><td style="color:var(--danger)">'+o.dFull+'</td><td class="money">'+(o.inc==null?'—':o.inc.toFixed(1))+'</td><td>'+(o.earliest||'—')+'</td></tr>').join('');
+  }else{
+    head=th('city','城市')+th('cat','类目')+'<th>业务线</th>'+th('n','门店')+'<th>顶展 可/部/罄</th>'+th('tOcc','顶展占量')+'<th>顶展刊例/月</th>'+'<th>钻展 可/部/罄</th>'+th('dOcc','钻展占量')+'<th>钻展刊例/月</th>'+th('sN','S级')+th('inc','到线增量(万/月)')+'<th>最早上线</th>';
+    body=page.map((c,li)=>{const gi=S.rhPage*per+li;return '<tr data-i="'+gi+'" style="cursor:pointer"><td><b>'+c.city+'</b></td><td>'+c.cat+'</td><td>'+c.bl+'</td><td>'+c.n+'</td><td>'+stCell(c.t)+'</td><td>'+occ(c.t)+'</td><td class="money">'+price(c.t)+'</td><td>'+stCell(c.d)+'</td><td>'+occ(c.d)+'</td><td class="money">'+price(c.d)+'</td><td style="color:var(--h-rh)">'+c.pri.S+'</td><td class="money">'+(c.inc==null?'—':c.inc.toFixed(1))+'</td><td>'+(c.earliest||'—')+'</td></tr>';}).join('');
+  }
+  html+='<div class="tblwrap"><table><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table>'
+    +(total?'':'<div class="empty">当前筛选无命中，请放宽业务线/地理/搜索条件</div>')+'</div>';
+  html+='<div class="pager"><button id="rhPrev"'+(S.rhPage===0?' disabled':'')+'>← 上一页</button><span>第 '+(S.rhPage+1)+'/'+pages+' 页 · 每页 100 行</span><button id="rhNext"'+(S.rhPage>=pages-1?' disabled':'')+'>下一页 →</button>'
+    +'<span>共 '+total.toLocaleString()+(S.rhTab===0?' 城':' 格')+'</span>'
+    +'<span style="margin-left:auto">'+(S.rhTab===0?'点击城市行下钻到该城市×类目明细':'点击表头排序 · 点击行看月度占量/优先级/刊例聚合详情')+' · 状态列=可售/部分/售罄/无库存未覆盖</span></div>';
+  el.innerHTML=html;
+  document.getElementById('rhLineSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.rhLine=b.dataset.rl;S.rhPage=0;renderRH();};
+  document.getElementById('rhTabSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.rhTab=+b.dataset.rt;S.rhPage=0;S.rhSort={key:'inc',dir:-1};renderRH();};
+  const qi=document.getElementById('rhQ');
+  qi.oninput=e=>{S.rhQ=e.target.value.trim();S.rhPage=0;const pos=e.target.selectionStart;renderRH();const ni=document.getElementById('rhQ');ni.focus();ni.setSelectionRange(pos,pos);};
+  document.getElementById('rhExport').onclick=rhExport;
+  document.getElementById('rhShare').onclick=()=>{const url=shareURL();navigator.clipboard.writeText(url).then(()=>{toast('分享链接已复制（含当前全部筛选）');track('share');}).catch(()=>fallbackCopy(url));};
+  el.querySelector('thead').onclick=e=>{const t=e.target.closest('th.sortable');if(!t)return;const k=t.dataset.sk;
+    if(S.rhSort.key===k) S.rhSort.dir*=-1; else S.rhSort={key:k,dir:['city','cat','prov'].includes(k)?1:-1};
+    S.rhPage=0;renderRH();};
+  document.getElementById('rhPrev').onclick=()=>{if(S.rhPage>0){S.rhPage--;renderRH();}};
+  document.getElementById('rhNext').onclick=()=>{if(S.rhPage<pages-1){S.rhPage++;renderRH();}};
+  el.querySelector('tbody').onclick=e=>{
+    const tr=e.target.closest('tr');if(!tr)return;
+    if(S.rhTab===0){const c=tr.dataset.city;if(c!=null){S.rhQ=c;S.rhTab=1;S.rhPage=0;S.rhSort={key:'inc',dir:-1};renderRH();}return;}
+    const i=tr.dataset.i;if(i!=null&&RH_SORTED[+i]) rhCellDetail(RH_SORTED[+i]);
+  };
+}
+function rhCellDetail(c){
+  const t=c.t,d=c.d,pri=c.pri;
+  const chip=o=>'<span class="st free">可售 '+o.free+'</span> <span class="st partial">部分 '+o.part+'</span> <span class="st full">售罄 '+o.full+'</span> <span class="st" style="background:rgba(143,163,181,.15);color:var(--sub)">无库存/未覆盖 '+o.none+'</span>';
+  const price=o=>!o.price?'—':(o.price[0]===o.price[1]?fmtMoney(o.price[0]):fmtMoney(o.price[0])+'~'+fmtMoney(o.price[1]));
+  const panel=(name,o,color)=>'<div style="flex:1;min-width:250px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px">'
+    +'<div style="font-weight:700;color:'+color+';margin-bottom:8px">'+name+'</div>'
+    +'<div style="margin-bottom:8px;line-height:2">'+chip(o)+'</div>'
+    +'<div class="kv"><span>窗口占量率</span><b>'+(o.occ==null?'—':(+o.occ).toFixed(1)+'%')+'</b></div>'
+    +'<div class="kv"><span>月刊例区间</span><b class="money">'+price(o)+'</b></div>'
+    +'<div class="kv"><span>最早可售</span><b>'+(o.start||'—')+'</b></div></div>';
+  const priSum=pri.S+pri.A+pri.B+pri.C+pri.D,rest=c.n-priSum;
+  const priChips=[['S',pri.S,'var(--h-rh)'],['A',pri.A,'var(--gold)'],['B',pri.B,'var(--h-cyan)'],['C',pri.C,'var(--sub)'],['D',pri.D,'var(--sub)']]
+    .filter(x=>x[1]>0).map(([l,n,col])=>'<span class="st" style="background:color-mix(in srgb,'+col+' 18%,transparent);color:'+col+'">'+l+'级 '+n+'</span>').join(' ')
+    +(rest>0?' <span class="st" style="background:rgba(143,163,181,.12);color:var(--sub)">未评级 '+rest+'</span>':'');
+  document.getElementById('modalBox').innerHTML='<h3>'+c.city+' · '+c.cat+' <span style="color:var(--sub);font-size:11px;margin-left:8px">'+c.bl+' · 城市×类目聚合（无门店身份）</span></h3>'
+    +'<div class="summary" style="margin-bottom:10px"><div class="it">门店<b>'+c.n+'</b></div><div class="it">S级<b style="color:var(--h-rh)">'+pri.S+'</b></div><div class="it">到线增量<b class="money">'+(c.inc==null?'—':fmtN(c.inc*1e4)+'/月')+'</b></div><div class="it">最早上线<b>'+(c.earliest||'—')+'</b></div></div>'
+    +'<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start;margin-bottom:10px">'
+    +'<div style="flex:1;min-width:280px"><div style="font-size:11px;color:var(--sub);margin-bottom:4px">月度占量率（<span style="color:var(--h-rh)">■</span>顶展 <span style="color:var(--h-cyan)">■</span>钻展，含已过去 11 月）</div>'+rhMonSVG(t.mon,d.mon)+'</div>'
+    +'<div style="flex:1;min-width:250px"><div style="font-size:11px;color:var(--sub);margin-bottom:6px">优先级分布（顶展/钻展取最优）</div><div style="line-height:2.2">'+(priChips||'<span style="color:var(--sub)">无评级</span>')+'</div></div>'
+    +'</div>'
+    +'<div style="display:flex;gap:12px;flex-wrap:wrap">'+panel('顶展',t,'var(--h-rh)')+panel('钻展',d,'var(--h-cyan)')+'</div>'
+    +'<div style="color:var(--sub);font-size:11px;margin-top:10px;line-height:1.6">口径：窗口占量率='+RH.meta.occWindow+' 按天加权（含已过去 11 月）；可售档期自 '+RH.meta.sellStart+' 起。到线增量为手搓表「售卖意见」原文，工具只引用不重算。门店级明细（服务商/商运/商户ID/售卖意见）仅在管理档加密封包内，公共层不下发。</div>'
+    +'<div style="text-align:right;margin-top:10px"><button class="btn" id="modalClose">关闭</button></div>';
+  document.getElementById('modal').style.display='flex';
+  document.getElementById('modalClose').onclick=()=>document.getElementById('modal').style.display='none';
+  track('search','rh:'+c.city+'/'+c.cat);
+}
+function rhExport(){
+  if(!RH){toast('快照未加载');return;}
+  const F=rhFiltered();
+  const cols=['城市','省份','类目','业务线','门店数','顶展可售','顶展部分','顶展售罄','顶展无库存未覆盖','顶展窗口占量率','顶展刊例min','顶展刊例max','钻展可售','钻展部分','钻展售罄','钻展无库存未覆盖','钻展窗口占量率','钻展刊例min','钻展刊例max','S级','A级','B级','C级','D级','到线增量万每月','最早上线'];
+  const esc=v=>{v=String(v==null?'':v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+  const lines=[cols.join(',')];
+  for(const c of rhSortArr(F.cells)){
+    lines.push([c.city,c.prov,c.cat,c.bl,c.n,c.t.free,c.t.part,c.t.full,c.t.none,c.t.occ==null?'':c.t.occ,c.t.price?c.t.price[0]:'',c.t.price?c.t.price[1]:'',c.d.free,c.d.part,c.d.full,c.d.none,c.d.occ==null?'':c.d.occ,c.d.price?c.d.price[0]:'',c.d.price?c.d.price[1]:'',c.pri.S,c.pri.A,c.pri.B,c.pri.C,c.pri.D,c.inc==null?'':c.inc,c.earliest||''].map(esc).join(','));
+  }
+  dl('家装零售_城市类目聚合_'+RH.meta.pullDate+'.csv','\uFEFF'+lines.join('\n'));
+}
 /* ============ M10.1 全局搜索 ============ */
 function bindGlobalSearch(){
   const inp=document.getElementById('gq'), box=document.getElementById('gres');
@@ -1853,7 +2053,7 @@ function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){ if(document.getElementById('modal').style.display==='flex'){document.getElementById('modal').style.display='none';return;}
     if(S.view==='gantt'){S.view='city';render();} else if(S.view==='city'){S.view='map';render();}
-    else if(['opp','cal','prov','dict'].includes(S.view)){S.view='map';render();} return; }
+    else if(['opp','cal','prov','dict','rh'].includes(S.view)){S.view='map';render();} return; }
   // M10.3 ↑↓选行 / Enter 进甘特（输入框聚焦时不劫持）
   const tag=(document.activeElement&&document.activeElement.tagName)||'';
   if(['INPUT','SELECT','TEXTAREA'].includes(tag)) return;
