@@ -290,7 +290,6 @@ tr.kbsel td{background:rgba(74,163,255,.14)!important;box-shadow:inset 2px 0 0 v
   <button data-view="prov" style="--h:var(--h-violet)">服务商增量榜</button>
   <button data-view="dict" style="--h:var(--h-mag)">词包字典</button>
   <button data-view="matrix" style="--h:var(--h-lime)">全城档期矩阵</button>
-  <button data-view="rh" style="--h:var(--h-rh)">家装零售</button>
   <button data-view="city" id="navCity" style="display:none;--h:var(--h-cyan)">城市详情</button>
   <button data-view="gantt" id="navGantt" style="display:none;--h:var(--h-orange)">单格甘特</button>
 </nav>
@@ -757,7 +756,7 @@ function recommend(c){
     if(p.t12){s+=w.is12;badges.push('12城');}
     list.push({name:p.name,score:s,badges});
   }
-  list.sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name,'zh'));
+  list.sort((a,b)=>b.score-a.score||(a.name||'').localeCompare(b.name||'','zh'));
   const r={total:list.length,top:list.slice(0,CFG.recommend.topN),all:list};
   recCache.set(ck,r); return r;
 }
@@ -827,8 +826,12 @@ function wireCombo(inId,boxId,getOptions,getCur,onPick){
 }
 function buildControls(){
   const sl=document.getElementById('segLine');
-  sl.innerHTML=IDX.dicts.lines.map((l,i)=>'<button data-i="'+i+'" style="--h:'+LINE_HUES[i]+'"'+(i===S.line?' class="on"':'')+'>'+l+'</button>').join('');
-  sl.onclick=e=>{ const b=e.target.closest('button'); if(!b)return; S.line=+b.dataset.i; S.city=-1; S.cellKey=null; buildControls(); render(); };
+  /* 家装零售=第四条行业线（决策#20 修正：与 FBI 三线同排，不再单列导航页签）；选中它切到 RH 快照视图 */
+  sl.innerHTML=IDX.dicts.lines.map((l,i)=>'<button data-i="'+i+'" style="--h:'+LINE_HUES[i]+'"'+(S.view!=='rh'&&i===S.line?' class="on"':'')+'>'+l+'</button>').join('')
+    +'<button data-i="rh" style="--h:var(--h-rh)"'+(S.view==='rh'?' class="on"':'')+'>家装零售</button>';
+  sl.onclick=e=>{ const b=e.target.closest('button'); if(!b)return;
+    if(b.dataset.i==='rh'){ S.view='rh'; buildControls(); render(); return; }
+    S.line=+b.dataset.i; if(S.view==='rh') S.view='map'; S.city=-1; S.cellKey=null; buildControls(); render(); };
   const sp=document.getElementById('segPlan');
   sp.innerHTML='<button data-p="all" style="--h:var(--h-violet)"'+(S.plan==='all'?' class="on"':'')+'>全部</button>'+CFG.planLabels.map((l,i)=>'<button data-p="'+i+'" style="--h:var(--h-violet)"'+(S.plan===i?' class="on"':'')+'>'+l+'</button>').join('')+'<button data-p="scenic" style="--h:var(--h-lime)"'+(S.plan==='scenic'?' class="on"':'')+'>景区钻展</button>';
   sp.onclick=e=>{ const b=e.target.closest('button'); if(!b)return; const p=b.dataset.p; S.plan=(p==='all'||p==='scenic')?p:+p; S.city=-1; S.cellKey=null; buildControls(); render(); };
@@ -885,7 +888,7 @@ function render(){
   if(lastView!==S.view){ if(lastView) track('leave',{view:lastView,ms:Date.now()-viewSince}); track('enter',{view:S.view}); lastView=S.view; viewSince=Date.now(); window.scrollTo(0,0); /* 视图切换回顶：下钻/返回都能看到目标视图头部（交互闭环 2026-11-25） */ }
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===S.view));
   /* 行业线色随动：整条控制舱的"当前线"身份色（pod 边框/类目输入聚焦环/面包屑） */
-  const lh=LINE_HUES[S.line]||'var(--accent)';
+  const lh=S.view==='rh'?'var(--h-rh)':(LINE_HUES[S.line]||'var(--accent)');
   document.body.style.setProperty('--lineH',lh);
   document.getElementById('podLine').style.setProperty('--pod',lh);
   document.getElementById('navCity').style.display = S.city>=0?'':'none';
@@ -918,7 +921,7 @@ function render(){
   // 下拉/分段与状态同步（不重建控件，避免输入失焦；省市组合框正在输入时不打断）
   syncCombos();
   document.getElementById('selMonth').value=S.month;
-  document.querySelectorAll('#segLine button').forEach(b=>b.classList.toggle('on',+b.dataset.i===S.line));
+  document.querySelectorAll('#segLine button').forEach(b=>b.classList.toggle('on', b.dataset.i==='rh' ? S.view==='rh' : (S.view!=='rh'&&+b.dataset.i===S.line)));
   document.querySelectorAll('#segPlan button').forEach(b=>b.classList.toggle('on',String(S.plan)===b.dataset.p));
   document.querySelectorAll('#segWin button').forEach(b=>b.classList.toggle('on',S.winS?b.dataset.w==='custom':+b.dataset.w===S.W));
   document.querySelectorAll('#segMapMode button').forEach(b=>b.classList.toggle('on',b.dataset.m===S.mapMode));
