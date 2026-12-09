@@ -10,7 +10,7 @@
   --bg:#0f1923; --panel:#1a2634; --panel2:#14202b; --line:#263544; --txt:#e8eef4; --sub:#8fa3b5;
   --accent:#35d0ba; --gold:#f5c451; --danger:#ff6b6b; --orange:#ff8c3c; --blue:#4aa3ff; --purple:#b78cff; --gray:#6b7a89;
   --h-teal:#35d0ba; --h-mag:#ff5fa2; --h-amber:#ffb020; --h-blue:#4aa3ff;
-  --h-violet:#b78cff; --h-lime:#a3e635; --h-orange:#ff8c3c; --h-cyan:#22d3ee;
+  --h-violet:#b78cff; --h-lime:#a3e635; --h-orange:#ff8c3c; --h-cyan:#22d3ee; --h-rh:#fb7185;
   /* 管理档专属：督导紫为主色，与公共版青绿区分身份 */
   --adm:#b78cff;
 }
@@ -272,6 +272,7 @@ footer b{color:var(--txt);}
     <span class="badge warn">内部资产 · 访问码保护</span>
     <span class="badge gold">金额=刊例口径</span>
     <span class="badge info" data-tdz-user style="display:none"></span>
+    <button class="hbtn" id="btnRh" style="display:none">家装零售清单</button>
     <button class="hbtn" id="btnTheme">浅色</button>
     <a class="hbtn" href="index.html">公共作业地图</a>
     <button class="hbtn exit" id="btnExit">退出管理档</button>
@@ -357,6 +358,7 @@ footer b{color:var(--txt);}
     </div>
   </main>
 </div>
+<div id="rhSec" style="display:none"></div>
 <footer id="footer"></footer>
 </div>
 
@@ -423,6 +425,12 @@ let MGR=null, IDX=null, SHARDS={}, SCENIC=null, CELLS=[], SCELLS=[], ALL=[];
 let GROUPS=[], groupsByCity=[], NODES={}, mgrBits=[];
 const covCache=new Map(); // gi|path → 类目覆盖（与城市无关，462×234 量级）
 let chart=null, renderTimer=null;
+/* ============ 家装·零售门店作业清单（决策#20，MGR.rh 内部门店明细）============ */
+let RHMODE=false, RH_SORTED=[];
+const RA={line:'all',sy:'all',pri:'all',tag:'all',tst:'all',q:'',page:0,sort:{key:'inc',dir:-1}};
+const RH_FREE=new Set(['有档期(全空)','有档期(窗口内全空)']);
+const rhStatusGroup=s=>RH_FREE.has(s)?'free':s==='部分档期'?'part':s==='已售罄'?'full':'none';
+const RH_PRI_RANK={S:0,A:1,B:2,C:3,D:4};
 
 /* ============ 访问码门（WebCrypto：PBKDF2-SHA256 → AES-256-GCM，仅内存解密） ============ */
 const normCode = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g,'');
@@ -802,8 +810,175 @@ function buildControls(){
   $('btnPrint').onclick=()=>window.print();
   $('btnTheme').onclick=()=>{ document.body.classList.toggle('light'); localStorage.setItem('tdz_theme',document.body.classList.contains('light')?'light':'dark'); applyThemeBtn(); render(); };
   $('treeToggle') && ($('treeToggle').onclick=()=>$('tree').classList.toggle('open'));
+  const br=$('btnRh');
+  if(MGR&&MGR.rh&&MGR.rh.length){ br.style.display=''; br.onclick=()=>setRhMode(!RHMODE); }
+  else { br.style.display='none'; }
 }
 function applyThemeBtn(){ $('btnTheme').textContent=document.body.classList.contains('light')?'深色':'浅色'; }
+/* ---- 家装·零售门店作业清单（决策#20，管理档内部，MGR.rh）---- */
+function setRhMode(on){
+  RHMODE=on;
+  $('bar1').style.display=on?'none':'';
+  $('bar2').style.display=on?'none':'';
+  document.querySelector('.layout').style.display=on?'none':'';
+  $('footer').style.display=on?'none':'';
+  $('rhSec').style.display=on?'block':'none';
+  $('btnRh').textContent=on?'返回组织督导':'家装零售清单';
+  $('btnRh').style.borderColor=on?'var(--h-rh)':'';
+  $('btnRh').style.color=on?'var(--h-rh)':'';
+  if(on){ buildRhShell(); renderRhAdmin(); } else render();
+}
+function rhAdminFiltered(){
+  const R=(MGR&&MGR.rh)||[];
+  const q=(RA.q||'').toLowerCase();
+  return R.filter(s=>{
+    if(RA.line!=='all'&&s.bl!==RA.line) return false;
+    if(RA.sy!=='all'&&s.sy!==RA.sy) return false;
+    if(RA.pri!=='all'&&s.best!==RA.pri) return false;
+    if(RA.tag!=='all'&&s.tag!==RA.tag) return false;
+    if(RA.tst!=='all'&&rhStatusGroup(s.t&&s.t.s)!==RA.tst) return false;
+    if(q&&!((s.sp||'').toLowerCase().includes(q)||(s.shop||'').toLowerCase().includes(q)||String(s.mid||'').includes(q)||(s.city||'').toLowerCase().includes(q)||(s.cat||'').toLowerCase().includes(q)||(s.area||'').toLowerCase().includes(q))) return false;
+    return true;
+  });
+}
+function rhAdminSortVal(s,key){
+  switch(key){
+    case 'shop': return s.shop||'';
+    case 'sp': return s.sp||'';
+    case 'sy': return s.sy||'';
+    case 'city': return s.city||'';
+    case 'cat': return s.cat||'';
+    case 'inc': return s.inc||0;
+    case 'best': return s.best!=null?RH_PRI_RANK[s.best]:9;
+    case 'tOcc': return s.t&&s.t.o!=null?s.t.o:-1;
+    case 'dOcc': return s.d&&s.d.o!=null?s.d.o:-1;
+    default: return s.inc||0;
+  }
+}
+function rhSortAdmin(arr){
+  return arr.slice().sort((a,b)=>{const va=rhAdminSortVal(a,RA.sort.key),vb=rhAdminSortVal(b,RA.sort.key);return typeof va==='string'?RA.sort.dir*va.localeCompare(vb,'zh'):RA.sort.dir*(va-vb);});
+}
+function buildRhShell(){
+  const R=MGR.rh||[];
+  const sys=[...new Set(R.map(s=>s.sy).filter(Boolean))].sort();
+  const tags=[...new Set(R.map(s=>s.tag).filter(Boolean))];
+  const sel=(id,opts,cur)=>'<select id="'+id+'">'+opts.map(([v,l])=>'<option value="'+esc(v)+'"'+(String(cur)===String(v)?' selected':'')+'>'+esc(l)+'</option>').join('')+'</select>';
+  const m=MGR.rhMeta||{};
+  $('rhSec').innerHTML=
+   '<div class="bar noprint">'
+   +'<div class="pod" style="--pod:var(--h-rh)"><span class="podlbl">业务线</span><div class="seg" id="raLine">'
+     +[['all','全部'],['家装','家装'],['零售','零售']].map(([v,l])=>'<button data-v="'+v+'" style="--h:var(--h-rh)"'+(RA.line===v?' class="on"':'')+'>'+l+'</button>').join('')+'</div></div>'
+   +'<div class="pod" style="--pod:var(--h-teal)"><span class="podlbl">商运</span>'+sel('raSy',[['all','全部']].concat(sys.map(x=>[x,x])),RA.sy)+'</div>'
+   +'<div class="pod" style="--pod:var(--h-mag)"><span class="podlbl">优先级</span>'+sel('raPri',[['all','全部'],['S','S'],['A','A'],['B','B'],['C','C'],['D','D']],RA.pri)+'</div>'
+   +'<div class="pod" style="--pod:var(--h-amber)"><span class="podlbl">作业标签</span>'+sel('raTag',[['all','全部']].concat(tags.map(x=>[x,x])),RA.tag)+'</div>'
+   +'<div class="pod" style="--pod:var(--h-cyan)"><span class="podlbl">顶展状态</span>'+sel('raTst',[['all','全部'],['free','可售(全空)'],['part','部分档期'],['full','已售罄'],['none','无库存/未覆盖']],RA.tst)+'</div>'
+   +'<div class="pod" style="--pod:var(--h-violet)"><span class="podlbl">查找</span><input type="text" id="raQ" placeholder="服务商 / 店铺 / 商户ID / 城市 / 类目" style="width:230px" value="'+esc(RA.q)+'"></div>'
+   +'<button class="reset" id="raReset">重置</button>'
+   +'<button class="btn gold" id="raCsv">导出门店明细 CSV</button>'
+   +'</div>'
+   +'<div style="color:var(--sub);font-size:11px;padding:0 20px 8px;line-height:1.7">快照 <b style="color:var(--txt)">'+esc(m.src||'')+'</b>（'+esc(m.pullDate||'')+'）· 家装·零售门店级手搓表 · <b style="color:var(--h-mag)">内部资产</b>：含服务商全称/商运/商户ID/店铺/售卖意见，仅访问码持有者可见，严禁外发或截图进公共教程。窗口占量率含已过去 11 月（'+esc(m.occWindow||'')+'）；可售档期自 '+esc(m.sellStart||'')+' 至 '+esc(m.sellEnd||'')+'。到线增量为「售卖意见」原文口径，工具只引用不重算。</div>'
+   +'<div class="kpis" id="rhKpis" style="grid-template-columns:repeat(6,1fr);padding:0 20px"></div>'
+   +'<div class="panel" style="--ph:var(--h-rh);margin:0 20px 12px">'
+   +'<h3>门店作业清单<span class="hint">点行看全字段+售卖意见 · 末列复制意见 · 表头排序</span></h3>'
+   +'<div class="tblwrap" id="rhTbl" style="max-height:600px"></div>'
+   +'<div class="pager" id="rhPager" style="padding:8px 2px"></div>'
+   +'</div>';
+  $('raLine').onclick=e=>{const b=e.target.closest('button');if(!b)return;RA.line=b.dataset.v;RA.page=0;[...$('raLine').children].forEach(x=>x.classList.toggle('on',x.dataset.v===RA.line));renderRhAdmin();};
+  $('raSy').onchange=e=>{RA.sy=e.target.value;RA.page=0;renderRhAdmin();};
+  $('raPri').onchange=e=>{RA.pri=e.target.value;RA.page=0;renderRhAdmin();};
+  $('raTag').onchange=e=>{RA.tag=e.target.value;RA.page=0;renderRhAdmin();};
+  $('raTst').onchange=e=>{RA.tst=e.target.value;RA.page=0;renderRhAdmin();};
+  $('raQ').oninput=e=>{RA.q=e.target.value.trim();RA.page=0;clearTimeout(renderTimer);renderTimer=setTimeout(renderRhAdmin,160);};
+  $('raReset').onclick=()=>{Object.assign(RA,{line:'all',sy:'all',pri:'all',tag:'all',tst:'all',q:'',page:0,sort:{key:'inc',dir:-1}});buildRhShell();renderRhAdmin();toast('筛选已重置');};
+  $('raCsv').onclick=rhAdminExport;
+}
+function renderRhAdmin(){
+  if(!MGR||!MGR.rh){ $('rhSec').innerHTML='<div class="empty">管理档封包未含家装·零售门店明细（rh-stores.json 缺失或未合并）。</div>'; return; }
+  const F=rhAdminFiltered(), arr=rhSortAdmin(F); RH_SORTED=arr;
+  const sN=F.filter(s=>s.best==='S').length;
+  const incT=+F.reduce((a,s)=>a+(s.inc||0),0).toFixed(1);
+  const tFree=F.filter(s=>rhStatusGroup(s.t&&s.t.s)==='free').length;
+  const dFree=F.filter(s=>rhStatusGroup(s.d&&s.d.s)==='free').length;
+  const spN=new Set(F.map(s=>s.sp)).size;
+  const K=[['门店',F.length.toLocaleString(),'var(--h-rh)'],['服务商',spN,'var(--h-violet)'],['S级',sN.toLocaleString(),'var(--h-mag)'],['顶展可售',tFree.toLocaleString(),'var(--h-teal)'],['钻展可售',dFree.toLocaleString(),'var(--h-cyan)'],['到线增量',fmtN(incT*1e4)+'/月','var(--gold)']];
+  $('rhKpis').innerHTML=K.map(([l,v,c])=>'<div class="kpi" style="--kc:'+c+';min-height:auto"><div class="lbl">'+l+'</div><div class="val" style="font-size:19px">'+v+'</div></div>').join('');
+  const th=(k,t)=>'<th class="sortable" data-sk="'+k+'">'+t+(RA.sort.key===k?'<span class="ar">'+(RA.sort.dir===1?'▲':'▼')+'</span>':'')+'</th>';
+  const occ=o=>o==null?'—':(+o).toFixed(1)+'%';
+  const price=p=>p==null?'—':fmtMoney(p);
+  const tagCls=t=>t==='★重点突破'?'mag':t==='☆优先跟进'?'blue':t==='○可作业'?'lime':'gray';
+  const bestChip=b=>b?'<span class="tag '+(b==='S'?'mag':b==='A'?'blue':'gray')+'"'+(b==='S'?' style="background:rgba(251,113,133,.16);color:var(--h-rh);border-color:rgba(251,113,133,.4)"':'')+'>'+b+'</span>':'<span class="tag gray">—</span>';
+  const head='<th>店铺 / 商户ID</th>'+th('sp','服务商')+th('sy','商运')+'<th>线</th>'+th('city','城市·区县')+th('cat','类目')+'<th>作业标签</th>'+th('best','优先级')+'<th>顶展状态</th>'+th('tOcc','顶展占量')+'<th>顶展刊例</th>'+'<th>钻展状态</th>'+th('dOcc','钻展占量')+'<th>钻展刊例</th>'+th('inc','增量(万/月)')+'<th>售卖意见</th>';
+  const per=50,total=arr.length,pages=Math.max(1,Math.ceil(total/per));
+  RA.page=Math.max(0,Math.min(RA.page,pages-1));
+  const page=arr.slice(RA.page*per,RA.page*per+per);
+  const body=page.map((s,li)=>{const gi=RA.page*per+li;
+    return '<tr data-i="'+gi+'"><td><b>'+esc(s.shop)+'</b><br><small style="color:var(--sub)">'+esc(s.mid)+'</small></td>'
+    +'<td>'+esc(s.sp)+'</td><td>'+esc(s.sy)+'</td><td>'+esc(s.bl)+'</td>'
+    +'<td>'+esc(s.city)+'<br><small style="color:var(--sub)">'+esc(s.area)+'</small></td><td>'+esc(s.cat)+'</td>'
+    +'<td><span class="tag '+tagCls(s.tag)+'">'+esc(s.tag)+'</span></td><td>'+bestChip(s.best)+'</td>'
+    +'<td>'+rhStatChip(s.t&&s.t.s)+'</td><td>'+occ(s.t&&s.t.o)+'</td><td class="money">'+price(s.t&&s.t.p)+'</td>'
+    +'<td>'+rhStatChip(s.d&&s.d.s)+'</td><td>'+occ(s.d&&s.d.o)+'</td><td class="money">'+price(s.d&&s.d.p)+'</td>'
+    +'<td class="money">'+(s.inc==null?'—':(+s.inc).toFixed(2))+'</td>'
+    +'<td><button class="btn" style="padding:2px 8px;font-size:10.5px" data-copy="'+gi+'">复制</button></td></tr>';
+  }).join('');
+  $('rhTbl').innerHTML='<table><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table>'+(total?'':'<div class="empty">当前筛选无命中门店，请放宽条件</div>');
+  $('rhPager').innerHTML='<button id="raPrev"'+(RA.page===0?' disabled':'')+'>← 上一页</button><span>第 '+(RA.page+1)+'/'+pages+' 页 · 每页 50 行</span><button id="raNext"'+(RA.page>=pages-1?' disabled':'')+'>下一页 →</button><span>共 '+total.toLocaleString()+' 家门店</span><span style="margin-left:auto">点行看全字段 · 增量/占量/刊例为手搓表口径</span>';
+  $('rhTbl').querySelector('thead').onclick=e=>{const t=e.target.closest('th.sortable');if(!t)return;const k=t.dataset.sk;if(RA.sort.key===k)RA.sort.dir*=-1;else RA.sort={key:k,dir:['shop','sp','sy','city','cat','best'].includes(k)?1:-1};RA.page=0;renderRhAdmin();};
+  $('raPrev').onclick=()=>{if(RA.page>0){RA.page--;renderRhAdmin();}};
+  $('raNext').onclick=()=>{if(RA.page<pages-1){RA.page++;renderRhAdmin();}};
+  $('rhTbl').querySelector('tbody').onclick=e=>{
+    const cp=e.target.closest('button[data-copy]');
+    if(cp){e.stopPropagation();const s=RH_SORTED[+cp.dataset.copy];if(s)copyText(s.tip||'','售卖意见已复制');return;}
+    const tr=e.target.closest('tr[data-i]');if(!tr)return;const s=RH_SORTED[+tr.dataset.i];if(s)rhStoreDetail(s);
+  };
+}
+function rhStatChip(st){
+  if(!st) return '<span class="tag gray">—</span>';
+  const g=rhStatusGroup(st);
+  const lbl=st==='有档期(窗口内全空)'?'窗内全空':st==='有档期(全空)'?'全空':st==='部分档期'?'部分':st==='已售罄'?'售罄':st==='无库存记录'?'无库存':st==='—'?'未覆盖':st;
+  if(g==='none') return '<span class="st" style="background:rgba(143,163,181,.15);color:var(--sub)">'+esc(lbl)+'</span>';
+  return '<span class="st '+(g==='free'?'free':g==='part'?'partial':'full')+'">'+esc(lbl)+'</span>';
+}
+function rhStoreDetail(s){
+  const m=MGR.rhMeta||{};
+  const mon=o=>(o&&o.m?o.m:[]).map((v,i)=>'<span class="tag gray">'+['26-11','26-12','27-01','27-02','27-03'][i]+' '+(v==null?'—':(+v).toFixed(0)+'%')+'</span>').join(' ');
+  const panel=(name,o,color)=>{o=o||{};return '<div style="flex:1;min-width:280px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px">'
+    +'<div style="font-weight:700;color:'+color+';margin-bottom:6px">'+name+' '+rhStatChip(o.s)+'</div>'
+    +'<div class="kv"><span>窗口占量率</span><b>'+(o.o==null?'—':(+o.o).toFixed(1)+'%')+'</b></div>'
+    +'<div class="kv"><span>月刊例价</span><b class="money">'+(o.p==null?'—':fmtMoney(o.p))+'</b></div>'
+    +'<div class="kv"><span>优先级</span><b>'+(o.r||'—')+'</b></div>'
+    +'<div class="kv"><span>可售档期</span><b>'+esc(o.f||'—')+(o.fd?'（'+o.fd+'天）':'')+'</b></div>'
+    +'<div class="kv"><span>已售档期</span><b>'+esc(o.d||'—')+'</b></div>'
+    +'<div class="kv"><span>已售单数</span><b>'+(o.n==null?'—':o.n)+'</b></div>'
+    +'<div style="margin-top:6px;line-height:2">'+mon(o)+'</div></div>';};
+  $('modalBox').innerHTML='<h3>'+esc(s.shop)+' <span style="color:var(--sub);font-size:11px">商户ID '+esc(s.mid)+' · '+esc(s.bl)+'</span><button class="x" id="mClose">关闭</button></h3>'
+    +'<div class="kpis" style="grid-template-columns:repeat(5,1fr);margin-bottom:10px">'
+    +'<div class="kpi" style="--kc:var(--h-violet);min-height:auto"><div class="lbl">服务商</div><div style="font-size:12px;font-weight:600;margin-top:4px">'+esc(s.sp)+'</div></div>'
+    +'<div class="kpi" style="--kc:var(--h-teal);min-height:auto"><div class="lbl">商运</div><div class="val" style="font-size:16px">'+esc(s.sy)+'</div></div>'
+    +'<div class="kpi" style="--kc:var(--h-blue);min-height:auto"><div class="lbl">城市·区县</div><div style="font-size:12px;font-weight:600;margin-top:4px">'+esc(s.city)+' '+esc(s.area)+'</div></div>'
+    +'<div class="kpi" style="--kc:var(--h-amber);min-height:auto"><div class="lbl">类目 / 标签</div><div style="font-size:12px;font-weight:600;margin-top:4px">'+esc(s.cat)+'</div><div class="subnote">'+esc(s.tag)+'</div></div>'
+    +'<div class="kpi" style="--kc:var(--gold);min-height:auto"><div class="lbl">到线增量</div><div class="val" style="font-size:16px">'+(s.inc==null?'—':fmtN(s.inc*1e4)+'/月')+'</div><div class="subnote">优先级 '+esc(s.best||'—')+'</div></div>'
+    +'</div>'
+    +'<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px">'+panel('顶展',s.t,'var(--h-rh)')+panel('钻展',s.d,'var(--h-cyan)')+'</div>'
+    +'<div class="talk" style="--tc:var(--h-rh)"><h5>售卖意见（手搓表原文）<button id="raCopyTip">复制</button></h5><p>'+esc(s.tip||'（无）')+'</p></div>'
+    +'<div style="color:var(--sub);font-size:11px;line-height:1.6">口径：窗口占量率='+esc(m.occWindow||'')+' 按天加权（含已过去 11 月）；可售档期自 '+esc(m.sellStart||'')+' 起。到线增量为售卖意见原文，工具只引用不重算。<b style="color:var(--h-mag)">内部资产，严禁外发/截图进公共教程。</b></div>';
+  $('modal').style.display='flex';
+  $('mClose').onclick=closeModal;
+  $('raCopyTip').onclick=()=>copyText(s.tip||'','售卖意见已复制');
+}
+function rhAdminExport(){
+  const arr=rhSortAdmin(rhAdminFiltered());
+  const q=v=>{v=String(v==null?'':v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+  const cols=['店铺名称','商户ID','服务商名称','商运','业务线','省份','城市','区县','匹配类目','类目匹配','城市作业标签','最优优先级','顶展档期状态','顶展窗口占量率','顶展月刊例价','顶展优先级','顶展可售档期','顶展已售档期','顶展已售单数','钻展档期状态','钻展窗口占量率','钻展月刊例价','钻展优先级','钻展可售档期','钻展已售档期','钻展已售单数','到线增量万每月','售卖意见'];
+  const rows=[cols.map(q).join(',')];
+  for(const s of arr){const t=s.t||{},d=s.d||{};
+    rows.push([s.shop,s.mid,s.sp,s.sy,s.bl,s.prov,s.city,s.area,s.cat,s.ok?'是':'否',s.tag,s.best||'',t.s,t.o,t.p,t.r,t.f,t.d,t.n,d.s,d.o,d.p,d.r,d.f,d.d,d.n,s.inc,s.tip].map(q).join(','));
+  }
+  const blob=new Blob(['\uFEFF'+rows.join('\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='家装零售_门店明细_内部_'+iso(TODAY)+'.csv';
+  document.body.appendChild(a);a.click();document.body.removeChild(a);setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+  toast('门店明细 CSV 已导出（'+(rows.length-1)+' 行 · 内部资产严禁外发）');
+}
 function theme(){
   return document.body.classList.contains('light')
     ? {txt:'#1f2937',sub:'#5b6b7c',line:'#d8e0e8',panel:'#ffffff',panel2:'#eef2f6',split:'#e3e9ef'}
@@ -832,6 +1007,7 @@ function upOne(){
 let LAST=null;
 function render(){
   if(!A.unlocked) return;
+  if(RHMODE) return;
   LAST=aggPass();
   renderDrillbar(); renderCrumb(); renderTree(); renderKpis(); renderChildren(); renderQuad(); renderTodos(); renderGap(); renderCells(); renderFooter();
 }
