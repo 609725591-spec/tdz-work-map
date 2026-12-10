@@ -290,6 +290,7 @@ tr.kbsel td{background:rgba(74,163,255,.14)!important;box-shadow:inset 2px 0 0 v
   <button data-view="prov" style="--h:var(--h-violet)">服务商增量榜</button>
   <button data-view="dict" style="--h:var(--h-mag)">词包字典</button>
   <button data-view="matrix" style="--h:var(--h-lime)">全城档期矩阵</button>
+  <button data-view="lf" style="--h:var(--h-orange)">低频占量</button>
   <button data-view="city" id="navCity" style="display:none;--h:var(--h-cyan)">城市详情</button>
   <button data-view="gantt" id="navGantt" style="display:none;--h:var(--h-orange)">单格甘特</button>
 </nav>
@@ -381,6 +382,7 @@ tr.kbsel td{background:rgba(74,163,255,.14)!important;box-shadow:inset 2px 0 0 v
 <div id="viewProv" style="display:none" class="wide"></div>
 <div id="viewDict" style="display:none" class="wide"></div>
 <div id="viewRh" style="display:none" class="wide"></div>
+<div id="viewLf" style="display:none" class="wide"></div>
 
 <div id="fresh"></div>
 <footer id="footer"></footer>
@@ -421,7 +423,7 @@ const S = {
   dictQ:'', mapMode:(window.innerWidth<700?'list':'map'), kbRow:-1,
   rhLine:'all', rhQ:'', rhTab:0, rhPage:0, rhSort:{key:'inc',dir:-1}
 };
-let IDX=null, SHARDS={}, SCENIC=null, PROV=null, CELLS=[], SCELLS=[], POI={}, POIC={}, DIST={}, KBROWS=[], RH=null;
+let IDX=null, SHARDS={}, SCENIC=null, PROV=null, CELLS=[], SCELLS=[], POI={}, POIC={}, DIST={}, KBROWS=[], RH=null, LF=null, LFCELLS=[];
 const TODAY = new Date(); TODAY.setHours(0,0,0,0);
 const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const dparse = s => new Date(s.slice(0,10)+'T00:00:00');
@@ -437,12 +439,13 @@ async function loadAll(){
   const V='?v='+iso(TODAY); // M8.3 版本号缓存 busting（按日）
   const j = async u => { const r = await fetch(u+V); if(!r.ok) throw new Error(u+' '+r.status); return r.json(); };
   IDX = await j('m0/out/public-index.json');
-  const [a,b,c,sc,pv,dd,rh] = await Promise.all([
+  const [a,b,c,sc,pv,dd,rh,lf] = await Promise.all([
     j('m0/out/public_美食.json'), j('m0/out/public_休娱丽人.json'), j('m0/out/public_生活服务.json'),
     j('m0/out/scenic.json'), j('m0/out/providers-public.json'), j('m0/out/dict-dist.json'),
-    j('m0/out/public_rh.json').catch(()=>null)
+    j('m0/out/public_rh.json').catch(()=>null),
+    j('m0/out/public_lowfreq.json').catch(()=>null)
   ]);
-  SHARDS = {'美食':a,'休娱丽人':b,'生活服务':c}; SCENIC=sc; PROV=pv; DIST=dd; RH=rh;
+  SHARDS = {'美食':a,'休娱丽人':b,'生活服务':c}; SCENIC=sc; PROV=pv; DIST=dd; RH=rh; LF=lf;
   // 展开格对象
   CELLS = [];
   IDX.dicts.lines.forEach((ln,li) => {
@@ -452,6 +455,7 @@ async function loadAll(){
     }
   });
   SCELLS = SCENIC.cells.map(r => ({pi:r[0],ci:r[1],di:r[2],bi:r[3],wins:r[4]||[],scenic:true}));
+  LFCELLS = LF ? LF.cells.map(r => ({pi:r[0],ci:r[1],di:r[2],hi:r[3],wins:r[4]||[],lf:true})) : [];
   for(const r of SCENIC.poiAgg){ POI[r[0]+'|'+r[1]+'|'+r[2]] = r[3]; const ck=r[0]+'|'+r[2]; POIC[ck]=(POIC[ck]||0)+r[3]; }
   S.month = monthKey(TODAY);
   parseHash();
@@ -542,7 +546,7 @@ function winRange(){
 const mCache = new Map();
 function metrics(c){
   const [t1,t2] = winRange();
-  const key = c.scenic ? 's'+c.pi+'_'+c.ci+'_'+c.di+'_'+c.bi : c.pi+'_'+c.ci+'_'+c.ai+'_'+c.hi;
+  const key = c.lf ? 'l'+c.pi+'_'+c.ci+'_'+c.di+'_'+c.hi : c.scenic ? 's'+c.pi+'_'+c.ci+'_'+c.di+'_'+c.bi : c.pi+'_'+c.ci+'_'+c.ai+'_'+c.hi;
   const ck = key+'@'+iso(t1)+'_'+iso(t2);
   if(mCache.has(ck)) return mCache.get(ck);
   let occDays=0, active=false, expiring=false, conflict=false; const iv=[];
@@ -827,11 +831,11 @@ function wireCombo(inId,boxId,getOptions,getCur,onPick){
 function buildControls(){
   const sl=document.getElementById('segLine');
   /* 家装零售=第四条行业线（决策#20 修正：与 FBI 三线同排，不再单列导航页签）；选中它切到 RH 快照视图 */
-  sl.innerHTML=IDX.dicts.lines.map((l,i)=>'<button data-i="'+i+'" style="--h:'+LINE_HUES[i]+'"'+(S.view!=='rh'&&i===S.line?' class="on"':'')+'>'+l+'</button>').join('')
+  sl.innerHTML=IDX.dicts.lines.map((l,i)=>'<button data-i="'+i+'" style="--h:'+LINE_HUES[i]+'"'+(S.view!=='rh'&&S.view!=='lf'&&i===S.line?' class="on"':'')+'>'+l+'</button>').join('')
     +'<button data-i="rh" style="--h:var(--h-rh)"'+(S.view==='rh'?' class="on"':'')+'>家装零售</button>';
   sl.onclick=e=>{ const b=e.target.closest('button'); if(!b)return;
     if(b.dataset.i==='rh'){ S.view='rh'; buildControls(); render(); return; }
-    S.line=+b.dataset.i; if(S.view==='rh') S.view='map'; S.city=-1; S.cellKey=null; buildControls(); render(); };
+    S.line=+b.dataset.i; if(S.view==='rh'||S.view==='lf') S.view='map'; S.city=-1; S.cellKey=null; buildControls(); render(); };
   const sp=document.getElementById('segPlan');
   sp.innerHTML='<button data-p="all" style="--h:var(--h-violet)"'+(S.plan==='all'?' class="on"':'')+'>全部</button>'+CFG.planLabels.map((l,i)=>'<button data-p="'+i+'" style="--h:var(--h-violet)"'+(S.plan===i?' class="on"':'')+'>'+l+'</button>').join('')+'<button data-p="scenic" style="--h:var(--h-lime)"'+(S.plan==='scenic'?' class="on"':'')+'>景区钻展</button>';
   sp.onclick=e=>{ const b=e.target.closest('button'); if(!b)return; const p=b.dataset.p; S.plan=(p==='all'||p==='scenic')?p:+p; S.city=-1; S.cellKey=null; buildControls(); render(); };
@@ -888,12 +892,12 @@ function render(){
   if(lastView!==S.view){ if(lastView) track('leave',{view:lastView,ms:Date.now()-viewSince}); track('enter',{view:S.view}); lastView=S.view; viewSince=Date.now(); window.scrollTo(0,0); /* 视图切换回顶：下钻/返回都能看到目标视图头部（交互闭环 2026-11-25） */ }
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===S.view));
   /* 行业线色随动：整条控制舱的"当前线"身份色（pod 边框/类目输入聚焦环/面包屑） */
-  const lh=S.view==='rh'?'var(--h-rh)':(LINE_HUES[S.line]||'var(--accent)');
+  const lh=S.view==='rh'?'var(--h-rh)':S.view==='lf'?'var(--h-orange)':(LINE_HUES[S.line]||'var(--accent)');
   document.body.style.setProperty('--lineH',lh);
   document.getElementById('podLine').style.setProperty('--pod',lh);
   document.getElementById('navCity').style.display = S.city>=0?'':'none';
   document.getElementById('navGantt').style.display = S.cellKey?'':'none';
-  ['map','city','gantt','matrix','opp','cal','prov','dict','rh'].forEach(v=>document.getElementById('view'+v[0].toUpperCase()+v.slice(1)).style.display = S.view===v?'':'none');
+  ['map','city','gantt','matrix','opp','cal','prov','dict','rh','lf'].forEach(v=>document.getElementById('view'+v[0].toUpperCase()+v.slice(1)).style.display = S.view===v?'':'none');
   const arr=filteredCells();
   // 面包屑
   const cr=document.getElementById('crumb');
@@ -903,17 +907,21 @@ function render(){
   if(S.cellKey&&S.view==='gantt') html+=' › <span>单格甘特</span>';
   if(S.view==='rh'){
     html+=' <span style="margin-left:8px;color:var(--sub)">快照 '+RH.meta.pullDate+' · 可售窗 '+RH.meta.sellStart+' ~ '+RH.meta.sellEnd+' · <b style="color:var(--h-rh);font-weight:600">家装·零售（门店级快照，刊例口径）</b></span>';
+  } else if(S.view==='lf'){
+    html+=' <span style="margin-left:8px;color:var(--sub)">当前窗 '+iso(winRange()[0])+' ~ '+iso(winRange()[1])+' · <b style="color:var(--h-orange);font-weight:600">低频族（仅占量·无刊例分母，不算占率/金额）</b></span>';
   } else {
     html+=' <span style="margin-left:8px;color:var(--sub)">当前窗 '+iso(winRange()[0])+' ~ '+iso(winRange()[1])+' · '+(S.plan==='scenic'?'景区钻展（类目桶粒度，不展示金额）':(S.plan==='all'?'全部方案':CFG.planLabels[S.plan]))+' · <b style="color:var(--lineH);font-weight:600">'+cellLineLabel()+'</b></span>';
   }
   cr.innerHTML=html;
   cr.onclick=e=>{ const b=e.target.closest('button'); if(!b)return;
-    if(b.dataset.cr==='root'){S.prov=-1;S.city=-1;S.cellKey=null;S.view=(S.view==='rh'?'rh':'map');}
-    if(b.dataset.cr==='prov'){S.city=-1;S.cellKey=null;S.view=(S.view==='rh'?'rh':'map');}
-    if(b.dataset.cr==='city'){S.cellKey=null;S.view=(S.view==='rh'?'rh':'city');}
+    if(b.dataset.cr==='root'){S.prov=-1;S.city=-1;S.cellKey=null;S.view=(S.view==='rh'?'rh':S.view==='lf'?'lf':'map');}
+    if(b.dataset.cr==='prov'){S.city=-1;S.cellKey=null;S.view=(S.view==='rh'?'rh':S.view==='lf'?'lf':'map');}
+    if(b.dataset.cr==='city'){S.cellKey=null;S.view=(S.view==='rh'?'rh':S.view==='lf'?'lf':'city');}
     render(); };
   if(S.view==='rh'){
     document.getElementById('filterNote').textContent='当前筛选 '+rhFiltered().cells.length.toLocaleString()+' 个城市×类目格';
+  } else if(S.view==='lf'){
+    document.getElementById('filterNote').textContent='当前筛选 '+lfFiltered().length.toLocaleString()+' 个低频占量格（仅占量口径）';
   } else {
     document.getElementById('filterNote').textContent='当前筛选 '+arr.length.toLocaleString()+' 格'
       +(S.cat&&!arr.length&&!linesForCat(S.cat).length?' · 类目「'+S.cat+'」未命中任何行业线，可清空或改搜 火锅 / 按摩':'');
@@ -921,7 +929,7 @@ function render(){
   // 下拉/分段与状态同步（不重建控件，避免输入失焦；省市组合框正在输入时不打断）
   syncCombos();
   document.getElementById('selMonth').value=S.month;
-  document.querySelectorAll('#segLine button').forEach(b=>b.classList.toggle('on', b.dataset.i==='rh' ? S.view==='rh' : (S.view!=='rh'&&+b.dataset.i===S.line)));
+  document.querySelectorAll('#segLine button').forEach(b=>b.classList.toggle('on', b.dataset.i==='rh' ? S.view==='rh' : (S.view!=='rh'&&S.view!=='lf'&&+b.dataset.i===S.line)));
   document.querySelectorAll('#segPlan button').forEach(b=>b.classList.toggle('on',String(S.plan)===b.dataset.p));
   document.querySelectorAll('#segWin button').forEach(b=>b.classList.toggle('on',S.winS?b.dataset.w==='custom':+b.dataset.w===S.W));
   document.querySelectorAll('#segMapMode button').forEach(b=>b.classList.toggle('on',b.dataset.m===S.mapMode));
@@ -934,6 +942,7 @@ function render(){
   if(S.view==='prov') renderProvBoard();
   if(S.view==='dict') renderDict();
   if(S.view==='rh') renderRH();
+  if(S.view==='lf') renderLF();
   renderFresh();
   renderFooter();
 }
@@ -1540,6 +1549,76 @@ function rhMonSVG(tMon,dMon){
     s+='<text x="'+cx.toFixed(1)+'" y="'+(H-7)+'" text-anchor="middle" font-size="9" fill="var(--sub)">'+ms[i]+'</text>';
   }
   return s+'</svg>';
+}
+/* ============ 低频族·仅占量层（2026-12-10 口径修复） ============ */
+/* 价目表 78158812 仅含高频三方案 → 低频无可售分母/刊例：不展示占率与金额，
+   只展示占量单数/在途/窗内占量天/即将释放/档期。字典独立于 FBI 三线分片。 */
+const LF_STATE = {free:'窗内无占量', partial:'部分占量', expiring:'即将释放', full:'窗内占满'};
+const LF_WST = {PERFORMANCING:'在途', WAIT_PUBLISH:'待上刊', SIGNING:'签约中', WAIT_SIGN:'待签约', COMPLETED:'已完成'};
+function lfCityIdx(ci){ return IDX.dicts.cities.indexOf(LF.dicts.cities[ci]); }
+function lfFiltered(){
+  if(!LF) return [];
+  return LFCELLS.filter(c=>{
+    const xi=lfCityIdx(c.ci);
+    if(S.city>=0 && xi!==S.city) return false;
+    if(S.prov>=0 && (xi<0 || IDX.cityProv[xi]!==S.prov)) return false;
+    if(S.cat && !(LF.dicts.paths[c.hi]||'').includes(S.cat)) return false;
+    return true;
+  });
+}
+function lfAgg(cells){
+  const by=new Map();
+  for(const c of cells){
+    const m=metrics(c);
+    if(!by.has(c.ci)) by.set(c.ci,{ci:c.ci,orders:0,occDays:0,active:0,expiring:0,plans:new Set()});
+    const a=by.get(c.ci); a.orders++; a.occDays+=m.occDays; if(m.active)a.active++; if(m.expiring)a.expiring++; a.plans.add(c.pi);
+  }
+  return [...by.values()];
+}
+function renderLF(){
+  const el=document.getElementById('viewLf');
+  if(!LF){ el.innerHTML='<div class="empty">低频占量层未加载（public_lowfreq.json 缺失）。该层为低频方案族仅占量口径，独立于 FBI 三行业线的格子模型。</div>'; return; }
+  const cells=lfFiltered(), agg=lfAgg(cells);
+  const sort=S.lfSort||'days';
+  agg.sort((a,b)=> sort==='orders'? b.orders-a.orders : sort==='active'? b.active-a.active : b.occDays-a.occDays);
+  const tOrders=cells.length, tActive=agg.reduce((s,a)=>s+a.active,0), tDays=agg.reduce((s,a)=>s+a.occDays,0), tExp=agg.reduce((s,a)=>s+a.expiring,0);
+  const planN=new Set(cells.map(c=>c.pi)).size;
+  let html='<div class="summary">'
+    +'<div class="it">占量格<b>'+tOrders.toLocaleString()+'</b></div>'
+    +'<div class="it">城市<b>'+agg.length+'</b></div>'
+    +'<div class="it">方案<b>'+planN+'</b></div>'
+    +'<div class="it">在途格<b style="color:var(--h-orange)">'+tActive.toLocaleString()+'</b></div>'
+    +'<div class="it">窗内占量天<b>'+tDays.toLocaleString()+'</b></div>'
+    +'<div class="it">即将释放<b style="color:var(--accent)">'+tExp.toLocaleString()+'</b></div>'
+    +'</div>';
+  html+='<div style="color:var(--sub);font-size:11px;padding:6px 2px;line-height:1.7">'
+    +'数据截至 <b style="color:var(--txt)">'+LF.meta.pullDate+'</b>（T+1）· 低频族 17 方案（美业&教培&医疗 / 口腔&综合医院 / 低频顶钻展）。'
+    +' <b style="color:var(--txt)">仅占量口径：价目表无低频可售分母，故不展示占率与金额</b>；占量格=方案×城市×区县×类目路径去重，窗内占量天=格内档期并集∩当前窗（随 D+30/60/90/自定义窗联动）。'
+    +' 在途=PERFORMANCING 且今日在档；即将释放=在途且当前窗内到期。家装零售FBI 与文旅非景区的同类口径漏待分母到位后再排。</div>';
+  html+='<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0">'
+    +'<div class="seg" id="lfSort">'+[['days','按窗内占量天'],['orders','按占量单数'],['active','按在途格']].map(([v,l])=>'<button data-ls="'+v+'"'+(sort===v?' class="on"':'')+' style="--h:var(--h-orange)">'+l+'</button>').join('')+'</div>'
+    +'<span style="color:var(--sub);font-size:11px">点城市行看方案×区县×档期明细</span></div>';
+  html+='<div class="tblwrap"><table><thead><tr><th style="text-align:left">城市</th><th>占量单数</th><th>在途格</th><th>窗内占量天</th><th>即将释放</th><th>方案数</th></tr></thead><tbody>'
+    +agg.map(a=>'<tr data-lfc="'+a.ci+'" style="cursor:pointer"><td><b>'+LF.dicts.cities[a.ci]+'</b></td><td>'+a.orders+'</td><td>'+a.active+'</td><td>'+a.occDays+'</td><td>'+a.expiring+'</td><td>'+a.plans.size+'</td></tr>').join('')
+    +'</tbody></table></div>';
+  if(!agg.length) html+='<div class="empty">当前筛选下无低频占量格。可清空省/市/类目筛选。</div>';
+  el.innerHTML=html;
+  document.getElementById('lfSort').onclick=e=>{ const b=e.target.closest('button'); if(!b)return; S.lfSort=b.dataset.ls; renderLF(); };
+  el.querySelector('tbody').onclick=e=>{ const tr=e.target.closest('tr[data-lfc]'); if(tr) lfModal(+tr.dataset.lfc); };
+}
+function lfModal(ci){
+  const cells=lfFiltered().filter(c=>c.ci===ci).map(c=>({c,m:metrics(c)})).sort((a,b)=>b.m.occDays-a.m.occDays);
+  const rows=cells.slice(0,200).map(({c,m})=>{
+    const chips=c.wins.slice().sort((a,b)=>a[0]<b[0]?-1:1).map(w=>'<span style="display:inline-block;margin:1px 3px 1px 0;padding:1px 6px;border-radius:6px;background:rgba(255,255,255,.06);font-size:10.5px">'+w[0].slice(0,10)+'~'+w[1].slice(0,10)+' '+(LF_WST[w[2]]||w[2])+'</span>').join('');
+    return '<tr><td>'+LF.dicts.plans[c.pi]+'</td><td>'+LF.dicts.districts[c.di]+'</td><td>'+LF.dicts.paths[c.hi]+'</td><td>'+LF_STATE[m.state]+'</td><td>'+m.occDays+'</td><td style="max-width:340px">'+chips+'</td></tr>';
+  }).join('');
+  document.getElementById('modalBox').innerHTML='<h3>'+LF.dicts.cities[ci]+' · 低频占量明细 <span style="color:var(--sub);font-size:11px;margin-left:8px">'+cells.length+' 格 · 仅占量口径（无占率/金额）</span></h3>'
+    +'<div class="tblwrap" style="max-height:420px"><table><thead><tr><th>方案</th><th>区县</th><th>类目路径</th><th>窗内状态</th><th>占量天</th><th>档期（起~止 状态）</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+    +(cells.length>200?'<div style="color:var(--sub);font-size:11px;margin-top:6px">仅展示前 200 格（共 '+cells.length+' 格），可用类目筛选收窄。</div>':'')
+    +'<div style="text-align:right;margin-top:10px"><button class="btn" id="modalClose">关闭</button></div>';
+  document.getElementById('modal').style.display='flex';
+  document.getElementById('modalClose').onclick=()=>document.getElementById('modal').style.display='none';
+  track('search','lf:'+LF.dicts.cities[ci]);
 }
 function renderRH(){
   const el=document.getElementById('viewRh');
